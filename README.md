@@ -21,6 +21,12 @@ Open [the workspace](http://127.0.0.1:8020) or [interactive API documentation](h
 
 For hot reload, run the API on port 8000 and run `npm --prefix frontend run dev` in a second terminal. Open http://localhost:3000. Development requests to /api are proxied to FastAPI. Rebuild and restart the API when switching back to the static production build.
 
+## Try Demo
+
+Open the homepage and choose **Try Demo** without entering a password. Each visitor receives an isolated temporary SQLite workspace with six fictional forms. Create a form, preview it, publish a link and submit a test response in another tab. Use Results to inspect submissions and export CSV. Demo submissions never send email alerts.
+
+Demo access and shared links expire after one hour, sign-out or a server restart. Demo files are temporary. Use fictional information only. A single server supports up to 64 simultaneous demo workspaces, each with a 16 MiB SQLite budget at the default page size. The creator password stays private. Evaluators only need the deployed homepage URL.
+
 ## Creator access and alerts
 
 The workspace has one creator password. Set CREATOR_PASSWORD on the server. For local use you can alternatively put the password alone in .env.creator at the repository root. This file is ignored by Git and excluded from Docker. Never put credentials in client code. Without a password of at least 12 characters, sign-in is disabled. Use HTTPS in production. The HTTP-only session cookie lasts up to 12 hours. Restarting the server invalidates all sessions. Use a single process.

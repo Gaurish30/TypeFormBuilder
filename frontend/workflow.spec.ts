@@ -221,3 +221,34 @@ test("private workspace, optional identity and automatic inbox updates", async (
     await request.delete("/api/forms/" + form.id);
   }
 });
+
+test("Try Demo without a password, publish and end session", async ({
+  browser,
+  baseURL,
+}) => {
+  const page = await browser.newPage({
+    baseURL,
+    viewport: { width: 375, height: 780 },
+  });
+  const respondent = await browser.newPage({ baseURL });
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Try Demo" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Demo workspace" }),
+    ).toBeVisible();
+    await page.getByText("Customer feedback", { exact: true }).click();
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const link = await page.locator(".dialog a").innerText();
+    await respondent.goto(link);
+    await expect(respondent.locator(".flow h2")).toContainText("first name");
+    await page.goto("/");
+    await page.getByLabel("Sign out").click();
+    await expect(page.getByText("Try Demo")).toBeVisible();
+    await respondent.reload();
+    await expect(respondent.getByText("This demo has ended")).toBeVisible();
+  } finally {
+    await page.close();
+    await respondent.close();
+  }
+});

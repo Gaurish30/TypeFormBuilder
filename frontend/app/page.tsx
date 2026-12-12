@@ -39,6 +39,7 @@ export default function Page() {
   const [authenticated, auth] = useState(false);
   const [password, enter] = useState("");
   const [inbox, counts] = useState<{
+    demo?: boolean;
     email: boolean;
     counts: Record<string, { total: number; unread: number }>;
   }>({ email: false, counts: {} });
@@ -159,6 +160,19 @@ export default function Page() {
     ) : (
       <main className="center">{message || "Form unavailable"}</main>
     );
+  async function signIn(demo: boolean) {
+    wait(true);
+    try {
+      await api(demo ? "demo" : "login", "POST", demo ? {} : { password });
+      enter("");
+      notify("");
+      await refresh();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
   if (!authenticated)
     return (
       <main className="center signin">
@@ -166,17 +180,7 @@ export default function Page() {
           className="dialog"
           onSubmit={async (e) => {
             e.preventDefault();
-            wait(true);
-            try {
-              await api("login", "POST", { password });
-              enter("");
-              notify("");
-              await refresh();
-            } catch (e) {
-              notify((e as Error).message);
-            } finally {
-              wait(false);
-            }
+            await signIn(false);
           }}
         >
           <strong className="brand">
@@ -201,6 +205,19 @@ export default function Page() {
           <button disabled={busy} className="black">
             {busy ? "Signing in…" : "Sign in"}
           </button>
+          <hr />
+          <button
+            type="button"
+            className="tryDemo"
+            disabled={busy}
+            onClick={() => signIn(true)}
+          >
+            Try Demo
+          </button>
+          <p className="demoCopy">
+            No password needed. Explore sample forms in your own temporary
+            workspace. Use fictional data only.
+          </p>
         </form>
       </main>
     );
@@ -252,7 +269,7 @@ export default function Page() {
               Typeform
             </strong>
             <span className="spacer" />
-            <span>My organization</span>
+            <span>{inbox.demo ? "Demo mode" : "My organization"}</span>
             <button
               aria-label={dark ? "Light mode" : "Dark mode"}
               onClick={() => {
@@ -328,12 +345,18 @@ export default function Page() {
           </aside>
           <main>
             <div className="row">
-              <h1>My workspace</h1>
+              <h1>{inbox.demo ? "Demo workspace" : "My workspace"}</h1>
               <button className="black" onClick={() => dialog("Create form")}>
                 <Plus />
                 Create form
               </button>
             </div>
+            {inbox.demo && (
+              <p className="demoBanner">
+                Your demo and shared links expire after one hour, sign-out or a
+                server restart. Use sample data only. Email alerts are off.
+              </p>
+            )}
             <div className="row tools">
               <label className="row">
                 <Search />

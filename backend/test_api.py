@@ -134,3 +134,30 @@ class FormTests(unittest.TestCase):
         self.assertTrue(row["unread"])
         self.client.post(self.admin+"/read/"+str(row["id"]))
         self.assertEqual(self.client.get("/api/inbox").json()["counts"][self.form["id"]]["unread"],0)
+
+    def test_demo_isolation_and_public_link(self):
+        with TestClient(main.app) as demo, TestClient(main.app) as other:
+            for client in (demo, other):
+                self.assertEqual(client.post("/api/demo").status_code, 200)
+            forms = demo.get("/api/forms").json()
+            self.assertEqual(len(forms), 6)
+            self.assertTrue(demo.get("/api/inbox").json()["demo"])
+            self.assertFalse(demo.get("/api/inbox").json()["email"])
+            self.assertEqual(demo.get(self.admin + "/responses").json(), [])
+            self.assertEqual(demo.get(self.admin + "/files/1/a").status_code, 404)
+            demo.delete(self.admin)
+            self.assertEqual(self.client.get(self.public).status_code, 200)
+            form = forms[1]
+            path = "/api/forms/" + form["id"]
+            public = "/api/public/" + form["id"]
+            self.assertEqual(other.get(path + "/responses").json(), [])
+            self.assertEqual(self.client.get(path + "/responses").json(), [])
+            with patch.object(main, "send_alert") as send:
+                body = {"version":1, "answers":self.answers}
+                self.assertEqual(other.post(public, json=body).status_code, 200)
+                send.assert_not_called()
+            self.assertEqual(len(demo.get(path + "/responses").json()), form["count"] + 1)
+            demo.post("/api/logout")
+            self.assertEqual(other.get(public).status_code, 404)
+            self.assertEqual(demo.get("/api/forms").status_code, 401)
+            other.post("/api/logout")

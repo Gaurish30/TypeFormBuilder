@@ -1,3 +1,6 @@
+from contextvars import ContextVar
+from tempfile import TemporaryDirectory
+from starlette.concurrency import run_in_threadpool
 import logging
 import secrets
 import smtplib
@@ -31,6 +34,34 @@ password_file = root.parent / ".env.creator"
 creator_password = os.getenv("CREATOR_PASSWORD") or (
     password_file.read_text().strip() if password_file.exists() else "")
 sessions = {}
+# Workspace selection comes from the session for management operations.
+# Only public endpoints use the prefix of a published form ID.
+demo_context = ContextVar("demo_context", default=None)
+demos = {}
+demo_ttl = 3600
+
+
+def discard_demo(workspace):
+    directory = demos.pop(workspace, None)
+    if directory is not None:
+        directory.cleanup()
+
+
+def expire_sessions():
+    now = time.monotonic()
+    for key, (expiry, workspace) in list(sessions.items()):
+        if expiry <= now:
+            sessions.pop(key, None)
+            discard_demo(workspace)
+
+
+def set_session(request, response, duration, workspace=None):
+    token = secrets.token_urlsafe(32)
+    sessions[token] = (time.monotonic() + duration, workspace)
+    response.set_cookie("creator", token, httponly=True, samesite="strict",
+                        secure=bool(os.getenv("RENDER")) or request.url.scheme == "https",
+                        max_age=duration, path="/api")
+    return {"ok": True}
 attempts = deque()
 ttl = 12 * 3600
 
@@ -41,6 +72,7 @@ class Login(BaseModel):
 
 @app.middleware("http")
 async def private_api(request: Request, call_next):
+    expire_sessions()
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
@@ -64,34 +96,57 @@ async def login(data: Login, request: Request, response: Response):
     if not secrets.compare_digest(data.password.encode(), creator_password.encode()):
         attempts.append(now)
         raise HTTPException(401, "Incorrect password")
-    for key, expiry in list(sessions.items()):
-        if expiry <= now:
-            sessions.pop(key, None)
-    token = secrets.token_urlsafe(32)
-    sessions[token] = now + ttl
-    response.set_cookie("creator", token, httponly=True, samesite="strict",
-                        secure=bool(os.getenv("RENDER")) or request.url.scheme == "https",
-                        max_age=ttl, path="/api")
-    return {"ok": True}
+    return set_session(request, response, ttl)
+
+
+@app.post("/api/demo")
+async def start_demo(request: Request, response: Response):
+    if request.cookies.get("creator") in sessions:
+        raise HTTPException(409, "Sign out before starting a new demo.")
+    if len(demos) >= 64:
+        raise HTTPException(503, "All demo spaces are busy. Please try again later.")
+    workspace = uuid4().hex
+    directory = TemporaryDirectory(prefix="form-demo-", ignore_cleanup_errors=True)
+    demos[workspace] = directory
+    demo_context.set((workspace, directory))
+    try:
+        await run_in_threadpool(initialize)
+    except BaseException:
+        discard_demo(workspace)
+        raise
+    return set_session(request, response, demo_ttl, workspace)
+
+
+async def public_workspace(fid: str):
+    if fid.startswith("demo-"):
+        workspace = fid.split("-", 2)[1]
+        directory = demos.get(workspace)
+        if not directory:
+            raise HTTPException(404, "This demo has ended")
+        demo_context.set((workspace, directory))
 
 
 @app.post("/api/logout")
 async def logout(request: Request, response: Response):
-    sessions.pop(request.cookies.get("creator"), None)
+    _, workspace = sessions.pop(request.cookies.get("creator"), (0, None))
+    discard_demo(workspace)
     response.delete_cookie("creator", path="/api")
     return {"ok": True}
 
 
 async def require_creator(request: Request):
-    if sessions.get(request.cookies.get("creator"), 0) <= time.monotonic():
+    expiry, workspace = sessions.get(request.cookies.get("creator"), (0, None))
+    if expiry <= time.monotonic() or (workspace and workspace not in demos):
         raise HTTPException(401, "Sign in to your workspace")
+    if workspace:
+        demo_context.set((workspace, demos[workspace]))
 
 
 creator = APIRouter(dependencies=[Depends(require_creator)])
 
 
 def email_enabled():
-    return all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "NOTIFY_EMAIL"))
+    return not demo_context.get() and all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "NOTIFY_EMAIL"))
 
 
 def send_alert(title):
@@ -150,7 +205,11 @@ class Submission(BaseModel):
 
 
 def connect():
-    db = sqlite3.connect(database, timeout=10)
+    demo = demo_context.get()
+    location = Path(demo[1].name) / "demo.db" if demo else database
+    db = sqlite3.connect(location, timeout=10)
+    if demo:
+        db.execute("PRAGMA max_page_count=4096")
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     return db
@@ -181,7 +240,8 @@ def validate(form):
 def save(db, form, fid=None):
     validate(form)
     if fid is None:
-        fid = uuid4().hex
+        demo = demo_context.get()
+        fid = (f"demo-{demo[0]}-" if demo else "") + uuid4().hex
         db.execute("INSERT INTO forms VALUES (?,0)", (fid,))
         form.version = 0
     cursor = db.execute("UPDATE forms SET current=current+1 WHERE id=? AND current=?",
@@ -246,7 +306,7 @@ def inbox():
     with closing(connect()) as db:
         rows = db.execute("""SELECT form, count(*) AS total, sum(coalesce(unread,0)) AS unread
                              FROM responses LEFT JOIN inbox ON response=id GROUP BY form""")
-        return {"email": email_enabled(), "counts": {r["form"]: dict(r) for r in rows}}
+        return {"demo": bool(demo_context.get()), "email": email_enabled(), "counts": {r["form"]: dict(r) for r in rows}}
 
 
 @creator.post("/api/forms/{fid}/read/{rid}")
@@ -258,7 +318,7 @@ def mark_read(fid: str, rid: int):
         return {"ok": True}
 
 
-@app.get("/api/public/{fid}")
+@app.get("/api/public/{fid}", dependencies=[Depends(public_workspace)])
 def public(fid: str):
     with closing(connect()) as db:
         form = read(db, fid)
@@ -330,7 +390,7 @@ def decode_file(name, encoded):
     return raw
 
 
-@app.post("/api/public/{fid}/progress")
+@app.post("/api/public/{fid}/progress", dependencies=[Depends(public_workspace)])
 def progress(fid: str, data: Submission):
     if not data.session or data.files:
         raise HTTPException(422, "Invalid progress")
@@ -350,7 +410,7 @@ def progress(fid: str, data: Submission):
         return {"ok": True}
 
 
-@app.post("/api/public/{fid}")
+@app.post("/api/public/{fid}", dependencies=[Depends(public_workspace)])
 def submit(fid: str, data: Submission, tasks: BackgroundTasks):
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
