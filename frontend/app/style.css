@@ -925,3 +925,216 @@ section h2 {
     justify-content: center;
   }
 }
+body.dark {
+  background: #151619;
+  color: #f4f4f5;
+  --line: #3c3d43;
+  --soft: #38393f;
+  color-scheme: dark;
+}
+.dark
+  :is(
+    header,
+    aside,
+    .menu,
+    .card,
+    article,
+    .dialog,
+    .settings select,
+    .dialog input,
+    .settings textarea,
+    .center,
+    .close
+  ) {
+  background: #222328;
+  color: #f4f4f5;
+}
+.dark :is(.current, .active, .panels main) {
+  background: #36373c;
+}
+.dark :is(.meta, p, aside small) {
+  color: #bcbec7;
+}
+.dark .brand i,
+.dark .black {
+  background: #fafafa;
+  color: #222;
+}
+.dark :is(.badge, .avatar) {
+  color: #222;
+}
+.dark .danger {
+  color: #ff988f;
+}
+.dark a {
+  color: #97beff;
+}
+.dark .menu button:hover {
+  background: #35363b;
+}
+.flow p,
+.flow footer,
+.flow select,
+.flow input,
+.flow textarea {
+  background: inherit;
+  color: inherit;
+}
+.flow fieldset {
+  background: inherit;
+}
+.flow select,
+.flow input,
+.flow textarea {
+  color: var(--accent);
+}
+.flow select option {
+  background: white;
+  color: #222;
+}
+.flow footer {
+  background-color: inherit;
+}
+.flow .confirm button,
+.flow footer button,
+.panels .fake {
+  color: var(--button-ink, white);
+}
+.flow .notice {
+  display: block;
+  margin-top: 12px;
+  opacity: 0.74;
+}
+.upload {
+  position: relative;
+  display: block;
+  padding: 24px 12px;
+  margin-bottom: 10px;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  text-align: center;
+  color: var(--accent);
+  cursor: pointer;
+}
+.upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.upload:focus-within {
+  outline: 2px solid;
+}
+.results > .row {
+  flex-wrap: wrap;
+}
+.results article {
+  overflow-wrap: anywhere;
+}
+.results progress {
+  min-width: 60px;
+}
+.panels section textarea::placeholder {
+  color: inherit;
+  opacity: 0.55;
+}
+.dark .panels section,
+.dark .flow {
+  color-scheme: light;
+}
+.panels section,
+.panels section .option {
+  min-width: 0;
+}
+.panels .option input {
+  width: 100%;
+}
+@media (max-width: 900px) {
+  .panels aside:first-child {
+    flex: none;
+    max-width: 100vw;
+  }
+  .panels main {
+    overflow: visible;
+  }
+  .settings select {
+    max-width: 100%;
+  }
+  .results h1 {
+    width: 100%;
+  }
+  .editor header button {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 600px) {
+  .workspace header > span:not(.spacer) {
+    display: none;
+  }
+  .workspace header {
+    padding: 0 12px;
+  }
+  .editor header input {
+    flex: 1 1 72%;
+  }
+  .flow input,
+  .flow textarea,
+  .flow select {
+    max-width: 100%;
+  }
+  .editor header {
+    justify-content: center;
+  }
+  .flow .confirm small {
+    display: none;
+  }
+  .flow footer {
+    gap: 5px;
+    padding: 10px 6px;
+  }
+  .flow footer button {
+    padding: 8px;
+  }
+  .results > .row {
+    gap: 4px;
+  }
+  .results > .row button {
+    padding: 8px;
+  }
+  .panels main section {
+    padding: 44px 10% 44px 15%;
+  }
+  .workspace aside {
+    overflow: auto;
+  }
+  .workspace aside button {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 365px) {
+  .workspace h1 {
+    font-size: 17px;
+  }
+  .workspace main .black {
+    font-size: 12px;
+  }
+  .tools .sort {
+    font-size: 12px;
+  }
+  .editor header button {
+    font-size: 11px;
+    gap: 4px;
+    padding: 7px;
+  }
+  .stars {
+    gap: 4px;
+  }
+  .stars button {
+    padding: 4px;
+  }
+  .flow footer b {
+    font-size: 10px;
+  }
+}

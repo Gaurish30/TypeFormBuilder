@@ -30,6 +30,15 @@ For hot reload, run the API on port 8000 and run `npm --prefix frontend run dev`
 
 ![Editor](docs/editor.png)
 
+## Bonus features and mobile use
+
+- **Logic** supports one answer condition per multiple choice, dropdown, rating or yes/no question. Choose a later question or submit immediately. Other answers continue in order. Check rules after reordering questions. Both the preview and API follow the selected path.
+- **Design** supports Inter, Georgia and monospace fonts, background and accent colors, light and dark presets, and a custom ending. The workspace moon icon separately toggles creator dark mode and saves the preference in the browser.
+- **Results** exports completed or partial rows to CSV. Attachments appear as filenames. Open a completed row to download its files.
+- **Partial responses** count a start on first interaction or advance. Advancing saves answered fields through the current step. File contents and filenames are only submitted at the end. Tracking is best effort and requires connectivity. Reloading begins a new session. Completion rate is submissions divided by submissions plus unfinished sessions, including historical submissions. The preview sends no data.
+- **File upload** accepts one JPEG, PNG or PDF per upload question, up to 1 MiB. The server checks the name, size and file signature. Files are served as downloads. There is no malware scanning. Use only trusted sample files in this shared demo.
+- **Responsive design** uses a horizontal question strip and stacked settings on small screens. Use the move buttons for touch reordering. Wide response tables scroll within the results area. Chrome viewport tests cover 320, 375, 430, 768, 1024 and 1440 pixels.
+
 ## Architecture
 
 Next.js App Router, TypeScript and React implement the workspace, editor, respondent flow and results. The production build exports static assets. FastAPI serves them alongside the JSON API so shared links and requests use one origin. The public URL uses `/?form=<id>` to support arbitrary IDs without generating a page per form. The same Flow component handles previews and public answers.
@@ -43,6 +52,8 @@ Pydantic checks form shape. The API also enforces publication rules, required fi
 | forms | id (UUID hex primary key), current | Stable public identity and current version number |
 | revisions | (form, version) primary key, body, updated | Immutable JSON snapshot with title, publication status, appearance, ordered questions and options |
 | responses | id primary key, (form, version) foreign key, answers, created | Submission with JSON answers keyed by question ID and UTC timestamp |
+| progress | (form, version, session) primary key, answers, updated, completed | Partial answers and a completion marker that prevents duplicate submissions |
+| uploads | (response, question) primary key, content | File bytes stored as a BLOB and removed when the response is deleted |
 
 Revisions reference forms. Both relationships cascade on delete. An index on responses(form, version) supports per-form queries. JSON keeps ordering and type-specific options together and avoids duplicating every question per submission. Results resolve the original revision and group answers by question ID, title and type. For large datasets, paginate results and aggregate on the server.
 
@@ -56,6 +67,9 @@ The default file is backend/forms.db. Set DATABASE_PATH before startup to change
 | PUT, DELETE | /api/forms/{id} | Save a versioned form or delete it |
 | GET | /api/forms/{id}/responses | Return submissions with original prompts |
 | GET, POST | /api/public/{id} | Read a published form or submit version and answers |
+| POST | /api/public/{id}/progress | Save a partial session |
+| GET | /api/forms/{id}/partials | List unfinished sessions |
+| GET | /api/forms/{id}/files/{response}/{question} | Download an attachment |
 
 Rename and publication changes use PUT. Duplication creates a draft through POST without copying submissions.
 
@@ -66,7 +80,7 @@ Rename and publication changes use PUT. Duplication creates a draft through POST
 npm.cmd --prefix frontend test
 ```
 
-API tests use temporary databases. The Playwright test requires installed Chrome and the running app on port 8020. Override APP_URL to test a different instance. It creates and removes a test form.
+API tests use temporary databases. The Playwright suite requires installed Chrome and the running app on port 8020. Override APP_URL to test a different instance. It creates and removes test forms and expects the seeded Customer feedback form.
 
 ## Deployment
 
@@ -81,5 +95,5 @@ docker run --rm -p 8020:8000 -v form-data:/data form-builder
 
 ## Assumptions and limits
 
-The assignment assumes a single default creator. Anyone who can access the app can manage forms and read all responses. Use synthetic data only. Add creator authentication, authorization and rate limits before collecting real information. The demo does not include branching, integrations, uploads or team accounts. The UI approximates Typeform and uses original SVG illustrations.
+The assignment assumes a single default creator. Anyone who can access the app can manage forms and read all responses. Use synthetic data only. Add creator authentication, authorization and rate limits before collecting real information. The demo does not include integrations or team accounts. The UI approximates Typeform and uses original SVG illustrations.
 

@@ -1,6 +1,6 @@
-import { useState, useEffect, CSSProperties } from "react";
+import { useState, useRef, useEffect, CSSProperties } from "react";
 import { ArrowRight, Check, ChevronDown, ChevronUp, Star } from "lucide-react";
-import { FormDataSet, Answers, api, validate } from "./model";
+import { FormDataSet, Answers, api, validate, pathFor, theme } from "./model";
 
 export function Flow({
   form,
@@ -14,7 +14,10 @@ export function Flow({
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [back, direction] = useState(false);
-  const qs = form.questions,
+  const [session] = useState(() => crypto.randomUUID());
+  const files = useRef<Answers>({});
+  const started = useRef(false);
+  const qs = pathFor(form.questions, answers),
     q = qs[index],
     last = index === qs.length - 1,
     v = answers[q?.id] ?? "";
@@ -29,7 +32,24 @@ export function Flow({
   useEffect(() => {
     document.querySelector(".flow")?.scrollTo(0, 0);
   }, [index]);
+  const progress = useRef(Promise.resolve());
+  function record(values: Answers) {
+    if (preview) return;
+    progress.current = progress.current
+      .then(() =>
+        api("public/" + form.id + "/progress", "POST", {
+          session,
+          version: form.version,
+          answers: values,
+        }),
+      )
+      .catch(() => undefined);
+  }
   function change(value: string) {
+    if (!started.current) {
+      started.current = true;
+      record({});
+    }
     set({ ...answers, [q.id]: value });
     warn("");
   }
@@ -42,11 +62,26 @@ export function Flow({
     if (busy || !q) return;
     const message = validate(q, v);
     if (message) return warn(message);
+    const reached = qs.slice(0, index + 1);
+    const values = Object.fromEntries(
+      reached
+        .filter((x) => x.kind !== "File upload")
+        .map((x) => [x.id, answers[x.id] || ""]),
+    );
+    if (!last) record(values);
     if (last && !preview) {
       wait(true);
       try {
         await api("public/" + form.id, "POST", {
-          answers,
+          answers: Object.fromEntries(
+            qs.map((x) => [x.id, answers[x.id] || ""]),
+          ),
+          files: Object.fromEntries(
+            qs
+              .filter((x) => x.kind === "File upload" && answers[x.id])
+              .map((x) => [x.id, files.current[x.id]]),
+          ),
+          session,
           version: form.version,
         });
       } catch (e) {
@@ -85,7 +120,7 @@ export function Flow({
     return () => window.removeEventListener("keydown", key);
   });
   return (
-    <div className="flow" style={{ "--accent": form.color } as CSSProperties}>
+    <div className="flow" style={theme(form) as CSSProperties}>
       <div className="progress">
         <div style={{ width: (index / (qs.length || 1)) * 100 + "%" }} />
       </div>
@@ -99,8 +134,57 @@ export function Flow({
             {q.required && "*"}
           </h2>
           {q.description && <p>{q.description}</p>}
+          {!preview && index === 0 && (
+            <small className="notice">
+              Starting counts as a visit. Answers are saved as you advance.
+              Files are sent on submission.
+            </small>
+          )}
           <fieldset disabled={busy}>
-            {options.length ? (
+            {q.kind === "File upload" ? (
+              <>
+                <label className="upload">
+                  {v || "Choose file"}
+                  <input
+                    aria-label="Upload file"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      e.target.value = "";
+                      if (
+                        file.size > 1048576 ||
+                        !/^.{1,150}\.(pdf|png|jpe?g)$/i.test(file.name)
+                      )
+                        return warn("Choose a PNG, JPEG or PDF up to 1 MiB");
+                      const reader = new FileReader();
+                      wait(true);
+                      reader.onload = () => {
+                        files.current[q.id] = String(reader.result).split(
+                          ",",
+                        )[1];
+                        change(file.name);
+                      };
+                      reader.onerror = () => warn("Could not read file");
+                      reader.onloadend = () => wait(false);
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                </label>
+                <small>PNG, JPEG or PDF · 1 MiB maximum</small>
+                {v && (
+                  <button
+                    onClick={() => {
+                      delete files.current[q.id];
+                      change("");
+                    }}
+                  >
+                    Remove file
+                  </button>
+                )}
+              </>
+            ) : options.length ? (
               <div className={q.kind === "Rating" ? "stars row" : "picks"}>
                 {options.map((o, i) => (
                   <button

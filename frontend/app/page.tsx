@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect } from "react";
 import {
+  Moon,
+  Sun,
   Plus,
   Search,
   LayoutGrid,
@@ -24,6 +26,14 @@ import { Editor } from "./Editor";
 import { Flow } from "./Flow";
 
 export default function Page() {
+  const [dark, mode] = useState(false);
+  useEffect(() => mode(localStorage.getItem("appearance") === "dark"), []);
+  useEffect(() => {
+    document.body.classList.toggle(
+      "dark",
+      dark && !new URLSearchParams(location.search).has("form"),
+    );
+  }, [dark]);
   const [forms, list] = useState<Form[]>([]),
     [loaded, ready] = useState(false),
     [publicId, pub] = useState(""),
@@ -149,6 +159,15 @@ export default function Page() {
             </strong>
             <span className="spacer" />
             <span>My organization</span>
+            <button
+              aria-label={dark ? "Light mode" : "Dark mode"}
+              onClick={() => {
+                localStorage.setItem("appearance", dark ? "light" : "dark");
+                mode(!dark);
+              }}
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
             <b className="avatar">G</b>
           </header>
           <aside>

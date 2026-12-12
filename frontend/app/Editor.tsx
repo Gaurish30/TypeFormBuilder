@@ -17,6 +17,7 @@ import {
   api,
   FormDataSet as Form,
   Question,
+  theme,
   types,
   kinds,
   question,
@@ -48,6 +49,15 @@ export function Editor({ initial, results, exit, notify }: Props) {
     window.addEventListener("beforeunload", confirmLeave);
     return () => window.removeEventListener("beforeunload", confirmLeave);
   }, [dirty]);
+  const conditions = !q
+    ? []
+    : choices(q)
+      ? q.options
+      : q.kind === "Yes/No"
+        ? ["Yes", "No"]
+        : q.kind === "Rating"
+          ? ["1", "2", "3", "4", "5"]
+          : [];
   function update(p: Partial<Form>) {
     set({ ...f, ...p });
     mark(true);
@@ -183,7 +193,7 @@ export function Editor({ initial, results, exit, notify }: Props) {
           </aside>
           <main>
             {q ? (
-              <section key={q.id}>
+              <section key={q.id} style={theme(f)}>
                 <div className="row prompt">
                   <small>{at + 1} →</small>
                   <textarea
@@ -253,11 +263,13 @@ export function Editor({ initial, results, exit, notify }: Props) {
                   </>
                 ) : (
                   <div className="sample">
-                    {q.kind === "Email"
-                      ? "name@example.com"
-                      : q.kind === "Number"
-                        ? "Enter a number..."
-                        : "Type your answer here..."}
+                    {q.kind === "File upload"
+                      ? "Choose file…"
+                      : q.kind === "Email"
+                        ? "name@example.com"
+                        : q.kind === "Number"
+                          ? "Enter a number..."
+                          : "Type your answer here..."}
                   </div>
                 )}
                 <div className="fake">
@@ -274,6 +286,39 @@ export function Editor({ initial, results, exit, notify }: Props) {
             {view === "Design" ? (
               <>
                 <h3>Design</h3>
+                <label>
+                  Font
+                  <select
+                    value={f.font || "Inter"}
+                    onChange={(e) => update({ font: e.target.value })}
+                  >
+                    {["Inter", "Georgia", "Monospace"].map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Background
+                  <input
+                    type="color"
+                    value={f.background || "#ffffff"}
+                    onChange={(e) => update({ background: e.target.value })}
+                  />
+                </label>
+                <button
+                  onClick={() =>
+                    update({ background: "#191b22", color: "#a4c7ff" })
+                  }
+                >
+                  Dark theme
+                </button>
+                <button
+                  onClick={() =>
+                    update({ background: "#ffffff", color: "#2563eb" })
+                  }
+                >
+                  Light theme
+                </button>
                 <label>
                   Answer color
                   <input
@@ -302,6 +347,8 @@ export function Editor({ initial, results, exit, notify }: Props) {
                       const k = e.target.value as Kind;
                       patch({
                         kind: k,
+                        when: "",
+                        jump: "",
                         options: q.options.length
                           ? q.options
                           : question(k).options,
@@ -320,6 +367,60 @@ export function Editor({ initial, results, exit, notify }: Props) {
                       onChange={(e) => patch({ required: e.target.checked })}
                     />
                   </label>
+                  {(conditions.length > 0 || q.jump) && (
+                    <>
+                      <hr />
+                      <h3>Logic</h3>
+                      <label>
+                        If answer is
+                        <select
+                          value={q.when || ""}
+                          onChange={(e) =>
+                            patch({
+                              when: e.target.value,
+                              jump: e.target.value ? "$end" : "",
+                            })
+                          }
+                        >
+                          <option value="">No condition</option>
+                          {conditions.map((s, i) => (
+                            <option key={i} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {q.when && (
+                        <label>
+                          Jump to
+                          <select
+                            value={q.jump}
+                            onChange={(e) => patch({ jump: e.target.value })}
+                          >
+                            <option value="$end">Submit form</option>
+                            {qs.slice(at + 1).map((x, i) => (
+                              <option key={x.id} value={x.id}>
+                                {at + i + 2}. {x.title || x.kind}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {q.jump &&
+                        (!conditions.includes(q.when || "") ||
+                          (q.jump !== "$end" &&
+                            !qs
+                              .slice(at + 1)
+                              .some((x) => x.id === q.jump))) && (
+                          <button
+                            className="danger"
+                            onClick={() => patch({ when: "", jump: "" })}
+                          >
+                            Clear invalid rule
+                          </button>
+                        )}
+                    </>
+                  )}
                   <hr />
                   <div className="row">
                     Move

@@ -1,4 +1,6 @@
+import base64
 import json
+from fastapi.responses import Response
 import os
 import re
 import sqlite3
@@ -19,9 +21,11 @@ database = os.getenv("DATABASE_PATH", str(root / "forms.db"))
 class Question(BaseModel):
     id: str = Field(pattern=r"^[\w-]{1,64}$")
     kind: Literal["Short text", "Long text", "Multiple choice", "Dropdown",
-                  "Email", "Number", "Yes/No", "Rating"]
+                  "Email", "Number", "Yes/No", "Rating", "File upload"]
     title: str = Field(max_length=500)
     description: str = Field(default="", max_length=2000)
+    when: str = ''
+    jump: str = ''
     required: bool = False
     options: list[str] = Field(default_factory=list, max_length=100)
 
@@ -30,6 +34,8 @@ class Form(BaseModel):
     title: str = Field(min_length=1, max_length=150, pattern=r"\S")
     questions: list[Question] = Field(max_length=100)
     color: str = Field(default="#2563eb", pattern="^#[0-9a-fA-F]{6}$")
+    background: str = Field(default="#ffffff", pattern="^#[0-9a-fA-F]{6}$")
+    font: Literal["Inter", "Georgia", "Monospace"] = "Inter"
     thanks: str = Field(default="Thanks for your time!", max_length=300)
     published: bool = False
     version: int = 0
@@ -39,6 +45,8 @@ class Form(BaseModel):
 class Submission(BaseModel):
     version: int
     answers: dict[str, str]
+    session: str | None = Field(default=None, pattern="^[a-f0-9-]{36}$")
+    files: dict[str, str] = Field(default_factory=dict)
 
 
 def connect():
@@ -56,6 +64,12 @@ def validate(form):
     if not form.questions or not form.thanks.strip():
         raise HTTPException(422, "Add a question and a thank-you message")
     for i, q in enumerate(form.questions, 1):
+        if q.jump:
+            allowed = {"Yes/No": ["Yes", "No"], "Rating": list("12345"),
+                       "Dropdown": q.options, "Multiple choice": q.options}
+            targets = {item.id for item in form.questions[i:]} | {"$end"}
+            if q.when not in allowed.get(q.kind, []) or q.jump not in targets:
+                raise HTTPException(422, f"Update logic on question {i}")
         if not q.title.strip():
             raise HTTPException(422, f"Give question {i} a title")
         if q.kind in ("Multiple choice", "Dropdown"):
@@ -150,6 +164,73 @@ def valid(q, value):
     return True
 
 
+def route(form, answers):
+    index = 0
+    positions = {q.id: i for i, q in enumerate(form.questions)}
+    while index < len(form.questions):
+        q = form.questions[index]
+        yield index + 1, q
+        if q.jump and answers.get(q.id) == q.when:
+            index = positions.get(q.jump, len(form.questions))
+        else:
+            index += 1
+
+
+@app.get("/api/forms/{fid}/partials")
+def partials(fid: str):
+    with closing(connect()) as db:
+        return [{"id": r["rowid"], "date": r["updated"], "answers": json.loads(r["answers"]),
+                 "questions": json.loads(r["body"])["questions"]}
+                for r in db.execute("""SELECT p.rowid,p.updated,p.answers,r.body
+                    FROM progress p JOIN revisions r USING(form,version)
+                    WHERE form=? AND NOT completed ORDER BY p.updated DESC""", (fid,))]
+
+
+@app.get("/api/forms/{fid}/files/{rid}/{qid}")
+def download(fid: str, rid: int, qid: str):
+    with closing(connect()) as db:
+        row = db.execute("""SELECT content FROM uploads JOIN responses ON response=id
+                            WHERE form=? AND response=? AND question=?""", (fid, rid, qid)).fetchone()
+        if not row:
+            raise HTTPException(404, "Missing file")
+        return Response(row[0], media_type="application/octet-stream",
+                        headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"})
+
+
+def decode_file(name, encoded):
+    if len(encoded) > 1398104 or not re.fullmatch(r"[^/\\\x00-\x1f]{1,150}\.(png|jpe?g|pdf)", name, re.I):
+        raise HTTPException(422, "Choose a PNG, JPEG or PDF up to 1 MiB")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise HTTPException(422, "Invalid file data")
+    extension = name.rsplit(".", 1)[1].lower()
+    signature = {"png": b"\x89PNG\r\n\x1a\n", "pdf": b"%PDF-"}.get(extension, b"\xff\xd8\xff")
+    if len(raw) > 1048576 or not raw.startswith(signature):
+        raise HTTPException(422, "Check file type and size")
+    return raw
+
+
+@app.post("/api/public/{fid}/progress")
+def progress(fid: str, data: Submission):
+    if not data.session or data.files:
+        raise HTTPException(422, "Invalid progress")
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        form = read(db, fid)
+        if not form.published or data.version != form.version:
+            raise HTTPException(409, "Form changed. Please reload.")
+        fields = {q.id:q for _, q in route(form, data.answers) if q.kind != "File upload"}
+        for key, value in data.answers.items():
+            if key not in fields or len(value) > 5000 or not valid(fields[key], value):
+                raise HTTPException(422, "Invalid partial response")
+        db.execute("""INSERT INTO progress(form,version,session,answers) VALUES (?,?,?,?)
+            ON CONFLICT(form,version,session) DO UPDATE SET answers=excluded.answers,
+            updated=CURRENT_TIMESTAMP WHERE NOT completed""",
+                   (fid, data.version, data.session, json.dumps(data.answers)))
+        return {"ok": True}
+
+
 @app.post("/api/public/{fid}")
 def submit(fid: str, data: Submission):
     with closing(connect()) as db, db:
@@ -157,18 +238,33 @@ def submit(fid: str, data: Submission):
         form = read(db, fid)
         if not form.published or data.version != form.version:
             raise HTTPException(409, "Form changed or closed. Please reload.")
-        if data.answers.keys() - {q.id for q in form.questions}:
-            raise HTTPException(422, "Unknown question")
-        for i, q in enumerate(form.questions, 1):
+        path = list(route(form, data.answers))
+        if data.answers.keys() - {q.id for _, q in path}:
+            raise HTTPException(422, "Unknown or skipped question")
+        uploads = {}
+        for i, q in path:
             answer = data.answers.get(q.id, "")
+            if q.kind == "File upload" and answer:
+                uploads[q.id] = decode_file(answer, data.files.get(q.id, ""))
             if len(answer) > 5000 or not valid(q, answer):
                 raise HTTPException(422, f"Check your answer to question {i}")
-        db.execute("INSERT INTO responses(form,version,answers) VALUES (?,?,?)",
-                   (fid, form.version, json.dumps(data.answers)))
+        if uploads.keys() != data.files.keys():
+            raise HTTPException(422, "Unexpected upload")
+        if data.session:
+            cursor = db.execute("""INSERT INTO progress(form,version,session,answers,completed)
+                VALUES (?,?,?,'{}',1) ON CONFLICT(form,version,session)
+                DO UPDATE SET completed=1, answers='{}' WHERE NOT completed""",
+                (fid, data.version, data.session))
+            if not cursor.rowcount:
+                return {"ok": True}
+        rid = db.execute("INSERT INTO responses(form,version,answers) VALUES (?,?,?)",
+                         (fid, form.version, json.dumps(data.answers))).lastrowid
+        db.executemany("INSERT INTO uploads VALUES (?,?,?)",
+                       [(rid, key, raw) for key, raw in uploads.items()])
         return {"ok": True}
 
 
-def initialize():
+def seed():
     with closing(connect()) as db, db:
         if db.execute("PRAGMA user_version").fetchone()[0]:
             return
@@ -213,6 +309,20 @@ def initialize():
                               VALUES (?,1,?,datetime('now',?))""",
                            (fid, json.dumps(dict(zip(map(str, range(len(values))), values))), f"-{j} hours"))
 
+
+def initialize():
+    seed()
+    with closing(connect()) as db:
+        db.executescript("""
+    CREATE TABLE IF NOT EXISTS progress(
+      form TEXT, version INTEGER, session TEXT, answers TEXT NOT NULL,
+      updated TEXT DEFAULT CURRENT_TIMESTAMP, completed INTEGER DEFAULT 0,
+      PRIMARY KEY(form,version,session),
+      FOREIGN KEY(form,version) REFERENCES revisions ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS uploads(
+      response INTEGER REFERENCES responses ON DELETE CASCADE,
+      question TEXT, content BLOB NOT NULL, PRIMARY KEY(response,question));
+    """)
 
 initialize()
 dist = root.parent / "frontend" / "out"

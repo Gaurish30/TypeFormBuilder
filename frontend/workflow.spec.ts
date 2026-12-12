@@ -54,3 +54,101 @@ test("publish, validate, submit, inspect and close", async ({
     await request.delete("/api/forms/" + id);
   }
 });
+
+test("branch, save progress, upload and export", async ({ page, request }) => {
+  const form = await (
+    await request.post("/api/forms", {
+      data: {
+        title: "Upload test",
+        published: true,
+        questions: [
+          {
+            id: "a",
+            kind: "Yes/No",
+            title: "Have a file?",
+            when: "Yes",
+            jump: "c",
+            required: true,
+          },
+          { id: "b", kind: "Short text", title: "Why?", required: true },
+          {
+            id: "c",
+            kind: "File upload",
+            title: "Attach a file",
+            required: true,
+          },
+        ],
+      },
+    })
+  ).json();
+  const url = "/api/forms/" + form.id;
+  try {
+    await page.setViewportSize({ width: 375, height: 720 });
+    await page.goto("/?form=" + form.id);
+    await page.getByText("Yes", { exact: false }).first().click();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText("Attach a file", { exact: false }),
+    ).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get(url + "/partials")).json())[0]?.answers.a,
+      )
+      .toBe("Yes");
+    await page
+      .locator("input[type=file]")
+      .setInputFiles({
+        name: "sample.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.4 test"),
+      });
+    await page.getByRole("button", { name: "Submit" }).click();
+    await expect(page.getByText("Thanks for your time!")).toBeVisible();
+    await page.goto("/");
+    await page.getByText("Upload test", { exact: true }).click();
+    await page.getByRole("button", { name: "Results", exact: true }).click();
+    await expect(page.getByText(/100% completion rate/)).toBeVisible();
+    const csv = page.waitForEvent("download");
+    await page.getByText("Export CSV").click();
+    expect((await csv).suggestedFilename()).toContain(".csv");
+    await page.getByText("sample.pdf").click();
+    const file = page.waitForEvent("download");
+    await page.getByRole("link", { name: "sample.pdf" }).click();
+    expect((await file).suggestedFilename()).toBe("sample.pdf");
+  } finally {
+    await request.delete(url);
+  }
+});
+test("responsive workspace, editor, results and preview", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Dark mode" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Light mode" })).toBeVisible();
+  async function fits() {
+    for (const width of [320, 375, 430, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect
+        .soft(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          String(width),
+        )
+        .toBeLessThanOrEqual(width);
+    }
+  }
+  await fits();
+  await page.getByText("Customer feedback", { exact: true }).click();
+  await fits();
+  await page.getByRole("button", { name: "Design", exact: true }).click();
+  await page.getByText("Dark theme", { exact: true }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.locator(".flow")).toHaveCSS(
+    "background-color",
+    "rgb(25, 27, 34)",
+  );
+  await fits();
+  await page.getByText("Close preview").click();
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  await expect(page.locator("table")).toBeVisible();
+  await fits();
+});

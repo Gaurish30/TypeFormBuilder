@@ -6,6 +6,7 @@ import {
   Mail,
   Hash,
   ToggleLeft,
+  Paperclip,
   Star,
 } from "lucide-react";
 export const types = {
@@ -17,6 +18,7 @@ export const types = {
   Number: Hash,
   "Yes/No": ToggleLeft,
   Rating: Star,
+  "File upload": Paperclip,
 };
 export type Kind = keyof typeof types;
 export type Question = {
@@ -24,6 +26,8 @@ export type Question = {
   kind: Kind;
   title: string;
   description: string;
+  when?: string;
+  jump?: string;
   required: boolean;
   options: string[];
 };
@@ -34,6 +38,8 @@ export type FormDataSet = {
   published: boolean;
   version: number;
   color: string;
+  background?: string;
+  font?: string;
   thanks: string;
   cover: number;
   count: number;
@@ -77,6 +83,40 @@ export async function api(path: string, method = "GET", body?: unknown) {
 export const link = (id: string) => location.origin + "/?form=" + id;
 export const date = (s: string) =>
   new Date(s.replace(" ", "T") + "Z").toLocaleString();
+export function pathFor(questions: Question[], answers: Answers) {
+  const path: Question[] = [];
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i];
+    path.push(q);
+    if (q.jump && answers[q.id] === q.when) {
+      if (q.jump === "$end") break;
+      const target = questions.findIndex((x) => x.id === q.jump);
+      if (target > i) i = target - 1;
+    }
+  }
+  return path;
+}
+
+export function theme(f: FormDataSet) {
+  const background = f.background || "#ffffff";
+  const [r, g, b] = [1, 3, 5].map((i) =>
+    parseInt(background.slice(i, i + 2), 16),
+  );
+  const dark = r * 0.299 + g * 0.587 + b * 0.114 < 140;
+  const [ar, ag, ab] = [1, 3, 5].map((i) =>
+    parseInt(f.color.slice(i, i + 2), 16),
+  );
+  return {
+    "--button-ink":
+      ar * 0.299 + ag * 0.587 + ab * 0.114 > 150 ? "#161619" : "white",
+    backgroundColor: background,
+    color: dark ? "white" : "#232321",
+    fontFamily:
+      f.font && f.font !== "Inter" ? f.font : "'Inter Variable',sans-serif",
+    "--accent": f.color,
+  };
+}
+
 export function validate(q: Question, v: string) {
   if (!v.trim()) return q.required ? "Please fill this in" : "";
   if (q.kind === "Email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))
