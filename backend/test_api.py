@@ -17,6 +17,10 @@ class FormTests(unittest.TestCase):
         main.initialize()
         self.client = TestClient(main.app)
         self.addCleanup(self.client.close)
+        credential = patch.object(main, "creator_password", "test-password-local")
+        credential.start()
+        self.addCleanup(credential.stop)
+        self.client.post("/api/login", json={"password": "test-password-local"})
         self.form = self.client.get("/api/forms").json()[1]
         self.admin = "/api/forms/" + self.form["id"]
         self.public = "/api/public/" + self.form["id"]
@@ -98,3 +102,35 @@ class FormTests(unittest.TestCase):
         self.assertEqual(self.client.get(file_url).content, b"%PDF-1.4")
         self.client.delete(path)
         self.assertEqual(self.client.get(file_url).status_code, 404)
+
+    def test_private_api_and_logout(self):
+        guest = TestClient(main.app)
+        for url in ("/api/forms", "/api/inbox", self.admin + "/partials",
+                    self.admin + "/responses", self.admin + "/files/1/a"):
+            self.assertEqual(guest.get(url).status_code, 401)
+        self.assertEqual(guest.get(self.public).status_code, 200)
+        self.assertEqual(guest.delete(self.admin).status_code, 401)
+        self.assertEqual(guest.post("/api/login", json={"password":"wrong"}).status_code, 401)
+        self.client.post("/api/logout")
+        self.assertEqual(self.client.get(self.admin + "/responses").status_code, 401)
+
+    def test_identity_and_notifications(self):
+        self.form["collect"] = True
+        self.client.put(self.admin, json=self.form)
+        body = {"answers":self.answers, "version":2, "session":"b"*36}
+        guest = TestClient(main.app)
+        self.assertEqual(guest.post(self.public,json=body).status_code,422)
+        body.update(name="Riley",email="name@example.com")
+        with patch.dict("os.environ", SMTP_HOST="mock", SMTP_USER="me@example.com",
+                        SMTP_PORT="465", SMTP_PASSWORD="test", NOTIFY_EMAIL="me@example.com"), \
+                patch("smtplib.SMTP_SSL") as smtp:
+            for _ in range(2):
+                self.assertEqual(guest.post(self.public,json=body).status_code,200)
+            send = smtp.return_value.send_message
+            send.assert_called_once()
+            self.assertNotIn("Riley", str(send.call_args.args[0]))
+        row=self.client.get(self.admin+"/responses").json()[0]
+        self.assertEqual(row["name"], "Riley")
+        self.assertTrue(row["unread"])
+        self.client.post(self.admin+"/read/"+str(row["id"]))
+        self.assertEqual(self.client.get("/api/inbox").json()["counts"][self.form["id"]]["unread"],0)

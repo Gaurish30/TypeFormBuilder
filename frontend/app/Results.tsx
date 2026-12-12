@@ -2,13 +2,34 @@ import { useEffect, useState } from "react";
 import { api, date, Entry, Question } from "./model";
 import { X } from "lucide-react";
 
-export function Results({ id }: { id: string }) {
+export function Results({
+  id,
+  count,
+  unread,
+  refreshInbox,
+}: {
+  id: string;
+  count: number;
+  unread: number;
+  refreshInbox: () => void;
+}) {
   const [partial, showPartial] = useState(false);
   const [incomplete, setIncomplete] = useState<Entry[]>([]);
   const [complete, set] = useState<Entry[]>([]),
     [message, error] = useState("Loading…"),
     [entry, open] = useState<Entry>(),
     [summary, toggle] = useState(false);
+  async function read(rid: number) {
+    try {
+      await api("forms/" + id + "/read/" + rid, "POST");
+      set((rows) =>
+        rows.map((r) => (!rid || rid === r.id ? { ...r, unread: false } : r)),
+      );
+      refreshInbox();
+    } catch {
+      window.alert("Could not mark as read. Please retry.");
+    }
+  }
   useEffect(() => {
     api("forms/" + id + "/partials")
       .then(setIncomplete)
@@ -19,7 +40,7 @@ export function Results({ id }: { id: string }) {
         error("No submissions yet");
       })
       .catch((e) => error(e.message));
-  }, [id]);
+  }, [id, count, unread]);
   const total = complete.length + incomplete.length;
   const data = partial ? incomplete : complete;
   const key = (q: Question) => JSON.stringify([q.id, q.title, q.kind]);
@@ -41,9 +62,20 @@ export function Results({ id }: { id: string }) {
     const rows = [
       [
         partial ? "Last activity (UTC)" : "Submitted (UTC)",
+        ...(partial ? [] : ["Name", "Email", "Status"]),
         ...questions.map((q) => q.title),
       ],
-      ...data.map((r) => [r.date, ...questions.map((q) => answer(r, q))]),
+      ...data.map((r) => [
+        r.date,
+        ...(partial
+          ? []
+          : [
+              r.name || "Anonymous",
+              r.email || "",
+              r.unread ? "New" : "Viewed",
+            ]),
+        ...questions.map((q) => answer(r, q)),
+      ]),
     ];
     const csv = rows.map((row) => row.map(cell).join(",")).join("\r\n");
     const url = URL.createObjectURL(
@@ -86,6 +118,9 @@ export function Results({ id }: { id: string }) {
         >
           Partial ({incomplete.length})
         </button>
+        {!partial && unread > 0 && (
+          <button onClick={() => read(0)}>Mark all as read</button>
+        )}
         <button className="black" disabled={!data.length} onClick={exportCSV}>
           Export CSV
         </button>
@@ -126,6 +161,13 @@ export function Results({ id }: { id: string }) {
             <thead>
               <tr>
                 <th>{partial ? "Last activity" : "Submitted"}</th>
+                {!partial && (
+                  <>
+                    <th>Status</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                  </>
+                )}
                 {questions.map((q) => (
                   <th key={key(q)}>{q.title}</th>
                 ))}
@@ -133,10 +175,29 @@ export function Results({ id }: { id: string }) {
             </thead>
             <tbody>
               {data.map((r) => (
-                <tr key={r.id} onClick={() => open(r)}>
+                <tr
+                  key={r.id}
+                  onClick={() => {
+                    open(r);
+                    if (!partial && r.unread) read(r.id);
+                  }}
+                >
                   <td>
                     <button>{date(r.date)}</button>
                   </td>
+                  {!partial && (
+                    <>
+                      <td>
+                        {r.unread ? (
+                          <span className="unread">New</span>
+                        ) : (
+                          "Viewed"
+                        )}
+                      </td>
+                      <td>{r.name || "Anonymous"}</td>
+                      <td>{r.email || "—"}</td>
+                    </>
+                  )}
                   {questions.map((q) => (
                     <td key={key(q)}>{answer(r, q) || "—"}</td>
                   ))}
@@ -155,6 +216,11 @@ export function Results({ id }: { id: string }) {
                 <X />
               </button>
             </div>
+            {!partial && (
+              <p>
+                <b>{entry.name || "Anonymous"}</b> {entry.email}
+              </p>
+            )}
             {entry.questions.map((q) => (
               <div key={q.id}>
                 <b>{q.title}</b>

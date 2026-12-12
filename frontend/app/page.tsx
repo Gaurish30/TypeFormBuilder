@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect } from "react";
 import {
+  Bell,
+  LogOut,
   Moon,
   Sun,
   Plus,
@@ -34,6 +36,45 @@ export default function Page() {
       dark && !new URLSearchParams(location.search).has("form"),
     );
   }, [dark]);
+  const [authenticated, auth] = useState(false);
+  const [password, enter] = useState("");
+  const [inbox, counts] = useState<{
+    email: boolean;
+    counts: Record<string, { total: number; unread: number }>;
+  }>({ email: false, counts: {} });
+  const [offline, disconnect] = useState(false);
+  async function refreshInbox() {
+    try {
+      counts(await api("inbox"));
+      disconnect(false);
+    } catch {
+      disconnect(true);
+    }
+  }
+  useEffect(() => {
+    function clear() {
+      auth(false);
+      list([]);
+      edit(undefined);
+      pick(undefined);
+      show("");
+      counts({ email: false, counts: {} });
+    }
+    window.addEventListener("signed-out", clear);
+    return () => window.removeEventListener("signed-out", clear);
+  }, []);
+  useEffect(() => {
+    if (!authenticated) return;
+    refreshInbox();
+    const timer = setInterval(() => {
+      if (!document.hidden) refreshInbox();
+    }, 5000);
+    window.addEventListener("focus", refreshInbox);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refreshInbox);
+    };
+  }, [authenticated]);
   const [forms, list] = useState<Form[]>([]),
     [loaded, ready] = useState(false),
     [publicId, pub] = useState(""),
@@ -50,6 +91,7 @@ export default function Page() {
     [busy, wait] = useState(false);
   async function refresh() {
     list(await api("forms"));
+    auth(true);
   }
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("form");
@@ -117,7 +159,56 @@ export default function Page() {
     ) : (
       <main className="center">{message || "Form unavailable"}</main>
     );
+  if (!authenticated)
+    return (
+      <main className="center signin">
+        <form
+          className="dialog"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            wait(true);
+            try {
+              await api("login", "POST", { password });
+              enter("");
+              notify("");
+              await refresh();
+            } catch (e) {
+              notify((e as Error).message);
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          <strong className="brand">
+            <i />
+            Typeform
+          </strong>
+          <h2>Creator sign in</h2>
+          <label>
+            Workspace password
+            <input
+              autoFocus
+              required
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => enter(e.target.value)}
+            />
+          </label>
+          {message && message !== "Sign in to your workspace" && (
+            <p role="alert">{message}</p>
+          )}
+          <button disabled={busy} className="black">
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      </main>
+    );
+  const unread = (f: Form) => inbox.counts[f.id]?.unread || 0;
+  const pending = forms.filter((f) => unread(f) > 0);
+  const total = pending.reduce((sum, f) => sum + unread(f), 0);
   const visible = forms
+    .map((f) => ({ ...f, count: inbox.counts[f.id]?.total ?? f.count }))
     .filter(
       (f) =>
         (filter === "All forms" || (filter === "Published") === f.published) &&
@@ -136,6 +227,9 @@ export default function Page() {
       {editing ? (
         <Editor
           initial={editing}
+          unread={unread(editing)}
+          count={inbox.counts[editing.id]?.total || 0}
+          refreshInbox={refreshInbox}
           results={results}
           notify={notify}
           exit={async () => {
@@ -168,7 +262,46 @@ export default function Page() {
             >
               {dark ? <Sun /> : <Moon />}
             </button>
-            <b className="avatar">G</b>
+            <details className="inbox">
+              <summary aria-label="Notifications">
+                <Bell />
+                {total > 0 && <span className="unread">{total}</span>}
+              </summary>
+              <div className="menu">
+                <h3>Notifications</h3>
+                {offline ? (
+                  <p>Reconnecting…</p>
+                ) : pending.length === 0 ? (
+                  <p>You’re all caught up.</p>
+                ) : (
+                  pending.map((f) => (
+                    <button key={f.id} onClick={() => open(f, true)}>
+                      {f.title}
+                      <span className="unread">{unread(f)} new</span>
+                    </button>
+                  ))
+                )}
+                <small>
+                  {inbox.email
+                    ? "Email alerts configured"
+                    : "Email alerts not configured"}
+                </small>
+              </div>
+            </details>
+            <button
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={async () => {
+                try {
+                  await api("logout", "POST");
+                  location.reload();
+                } catch {
+                  notify("Sign out failed. Please retry.");
+                }
+              }}
+            >
+              <LogOut />
+            </button>
           </header>
           <aside>
             <div className="row sideTitle">Workspaces</div>
@@ -249,6 +382,11 @@ export default function Page() {
                     <strong>{f.title}</strong>
                   </button>
                   <div className="row meta">
+                    {unread(f) > 0 && (
+                      <button className="unread" onClick={() => open(f, true)}>
+                        {unread(f)} new
+                      </button>
+                    )}
                     <span className={f.published ? "published" : ""}>
                       {f.published ? "Published" : "Draft"}
                     </span>

@@ -3,6 +3,14 @@ test.use({
   channel: "chrome",
   baseURL: process.env.APP_URL || "http://127.0.0.1:8020",
 });
+test.beforeEach(async ({ page, request }) => {
+  const password = process.env.CREATOR_PASSWORD;
+  if (!password) throw Error("Set CREATOR_PASSWORD for the test server");
+  for (const client of [page.request, request])
+    expect(
+      (await client.post("/api/login", { data: { password } })).ok(),
+    ).toBeTruthy();
+});
 test("publish, validate, submit, inspect and close", async ({
   page,
   request,
@@ -14,7 +22,7 @@ test("publish, validate, submit, inspect and close", async ({
   await page.getByPlaceholder("Untitled form").fill("Workflow test");
   await page.locator(".dialog button.black").click();
   await page.getByLabel("Question", { exact: true }).fill("Your name?");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: "Required" }).check();
   await click("Add content");
   await click("Email");
   await page.getByLabel("Question", { exact: true }).fill("Your email?");
@@ -96,13 +104,11 @@ test("branch, save progress, upload and export", async ({ page, request }) => {
           (await (await request.get(url + "/partials")).json())[0]?.answers.a,
       )
       .toBe("Yes");
-    await page
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "sample.pdf",
-        mimeType: "application/pdf",
-        buffer: Buffer.from("%PDF-1.4 test"),
-      });
+    await page.locator("input[type=file]").setInputFiles({
+      name: "sample.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 test"),
+    });
     await page.getByRole("button", { name: "Submit" }).click();
     await expect(page.getByText("Thanks for your time!")).toBeVisible();
     await page.goto("/");
@@ -151,4 +157,67 @@ test("responsive workspace, editor, results and preview", async ({ page }) => {
   await page.getByRole("button", { name: "Results", exact: true }).click();
   await expect(page.locator("table")).toBeVisible();
   await fits();
+});
+
+test("private workspace, optional identity and automatic inbox updates", async ({
+  page,
+  request,
+  browser,
+  baseURL,
+}) => {
+  const form = await (
+    await request.post("/api/forms", {
+      data: {
+        title: "Inbox test",
+        questions: [{ kind: "Short text", id: "1", title: "Your message" }],
+      },
+    })
+  ).json();
+  const guest = await browser.newPage({ baseURL });
+  try {
+    await page.goto("/");
+    await page.getByText("Inbox test", { exact: true }).click();
+    const toggle = page.getByRole("checkbox", {
+      name: "Collect respondent details",
+    });
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await expect(page.locator(".dialog a")).toBeVisible();
+    await page.locator(".dialog button").first().click();
+    await page.getByLabel("Back to workspace").click();
+    await expect(page.locator(".inbox")).toBeVisible();
+    await guest.goto("/");
+    await expect(guest.getByText("Creator sign in")).toBeVisible();
+    await guest.goto("/?form=" + form.id);
+    for (const answer of ["Taylor", "taylor@example.com", "Feedback"]) {
+      await guest.locator(".flow input").fill(answer);
+      await guest.keyboard.press("Enter");
+    }
+    await expect(guest.getByText("Thanks for your time!")).toBeVisible();
+    await page.bringToFront();
+    await page.locator(".inbox summary").click();
+    await page
+      .locator(".inbox button")
+      .filter({ hasText: "Inbox test" })
+      .click({ timeout: 9000 });
+    await expect(page.getByText("taylor@example.com")).toBeVisible();
+    await page.getByText("Taylor", { exact: true }).click();
+    await expect(
+      page
+        .locator("td")
+        .getByText("Viewed", { exact: true })
+        .or(page.getByText("Viewed", { exact: true })),
+    ).toBeVisible();
+    await guest.goto("/");
+    await guest
+      .getByLabel("Workspace password")
+      .fill(process.env.CREATOR_PASSWORD!);
+    await guest.getByRole("button", { name: "Sign in" }).click();
+    await guest.getByLabel("Sign out").click();
+    await expect(guest.getByText("Creator sign in")).toBeVisible();
+  } finally {
+    await guest.close();
+    await request.delete("/api/forms/" + form.id);
+  }
 });

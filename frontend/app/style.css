@@ -1138,3 +1138,71 @@ body.dark {
     font-size: 10px;
   }
 }
+.signin {
+  background: #f6f6f3;
+}
+.signin .dialog {
+  max-width: 390px;
+  padding: 32px;
+}
+.signin h2 {
+  margin: 28px 0 20px;
+}
+.inbox {
+  margin-left: 0;
+}
+.inbox .menu {
+  width: min(320px, 86vw);
+  right: -40px;
+  padding: 18px;
+  max-height: 70dvh;
+  overflow: auto;
+}
+.inbox .menu button {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.inbox small {
+  display: block;
+  margin-top: 14px;
+  opacity: 0.75;
+}
+.unread,
+.meta > button.unread {
+  background: #254edb;
+  color: white;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+.meta {
+  flex-wrap: wrap;
+}
+.settings .identity {
+  gap: 12px;
+  font-weight: 550;
+  margin: 0 0 6px;
+}
+.identity input {
+  flex-shrink: 0;
+}
+.settings .identity + small {
+  display: block;
+  margin-bottom: 16px;
+}
+@media (max-width: 420px) {
+  .workspace header {
+    gap: 1px;
+  }
+  .workspace header button {
+    padding: 6px;
+  }
+  .inbox summary {
+    gap: 3px;
+  }
+  .workspace .brand {
+    font-size: 19px;
+  }
+}

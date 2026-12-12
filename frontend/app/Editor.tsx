@@ -31,10 +31,21 @@ import { Results } from "./Results";
 type Props = {
   initial: Form;
   results: boolean;
+  unread: number;
+  count: number;
+  refreshInbox: () => void;
   exit: () => Promise<void>;
   notify: (s: string) => void;
 };
-export function Editor({ initial, results, exit, notify }: Props) {
+export function Editor({
+  initial,
+  results,
+  exit,
+  notify,
+  unread,
+  count,
+  refreshInbox,
+}: Props) {
   const [f, set] = useState(initial),
     [at, select] = useState(0),
     [dirty, mark] = useState(false),
@@ -128,10 +139,14 @@ export function Editor({ initial, results, exit, notify }: Props) {
           {["Content", "Design", "Results"].map((s) => (
             <button
               key={s}
+              aria-label={s}
               className={view === s ? "chosen" : ""}
               onClick={() => tab(s)}
             >
               {s}
+              {s === "Results" && unread > 0 && (
+                <span className="unread">{unread}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -151,7 +166,12 @@ export function Editor({ initial, results, exit, notify }: Props) {
         </button>
       </header>
       {view === "Results" ? (
-        <Results id={f.id} />
+        <Results
+          id={f.id}
+          unread={unread}
+          count={count}
+          refreshInbox={refreshInbox}
+        />
       ) : (
         <div className="panels">
           <aside>
@@ -283,6 +303,20 @@ export function Editor({ initial, results, exit, notify }: Props) {
             )}
           </main>
           <aside className="settings">
+            <label className="row identity">
+              Collect respondent details
+              <input
+                type="checkbox"
+                checked={!!f.collect}
+                onChange={(e) => update({ collect: e.target.checked })}
+              />
+            </label>
+            <small>
+              {f.collect
+                ? "Full name and email are required before question 1. Preview to try it."
+                : "No automatic name or email collection."}
+            </small>
+            <hr />
             {view === "Design" ? (
               <>
                 <h3>Design</h3>

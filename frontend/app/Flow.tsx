@@ -17,7 +17,27 @@ export function Flow({
   const [session] = useState(() => crypto.randomUUID());
   const files = useRef<Answers>({});
   const started = useRef(false);
-  const qs = pathFor(form.questions, answers),
+  const contact = [
+    {
+      id: "$name",
+      kind: "Short text" as const,
+      title: "What’s your full name?",
+      description:
+        "The creator will receive your name and email with your submission.",
+      required: true,
+      options: [],
+    },
+    {
+      id: "$email",
+      kind: "Email" as const,
+      title: "What’s your email address?",
+      description: "Your details will be sent only when you submit.",
+      required: true,
+      options: [],
+    },
+  ];
+  const path = pathFor(form.questions, answers);
+  const qs = form.collect ? [...contact, ...path] : path,
     q = qs[index],
     last = index === qs.length - 1,
     v = answers[q?.id] ?? "";
@@ -65,7 +85,7 @@ export function Flow({
     const reached = qs.slice(0, index + 1);
     const values = Object.fromEntries(
       reached
-        .filter((x) => x.kind !== "File upload")
+        .filter((x) => !x.id.startsWith("$") && x.kind !== "File upload")
         .map((x) => [x.id, answers[x.id] || ""]),
     );
     if (!last) record(values);
@@ -73,8 +93,10 @@ export function Flow({
       wait(true);
       try {
         await api("public/" + form.id, "POST", {
+          name: answers.$name,
+          email: answers.$email,
           answers: Object.fromEntries(
-            qs.map((x) => [x.id, answers[x.id] || ""]),
+            path.map((x) => [x.id, answers[x.id] || ""]),
           ),
           files: Object.fromEntries(
             qs
@@ -237,7 +259,16 @@ export function Flow({
             ) : (
               <input
                 autoFocus
-                maxLength={5000}
+                maxLength={
+                  q.id === "$name" ? 120 : q.id === "$email" ? 254 : 5000
+                }
+                autoComplete={
+                  q.id === "$name"
+                    ? "name"
+                    : q.id === "$email"
+                      ? "email"
+                      : "off"
+                }
                 inputMode={
                   q.kind === "Number"
                     ? "decimal"

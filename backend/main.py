@@ -1,3 +1,12 @@
+import logging
+import secrets
+import smtplib
+import ssl
+import time
+from collections import deque
+from email.message import EmailMessage
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 import base64
 import json
 from fastapi.responses import Response
@@ -16,6 +25,94 @@ from pydantic import BaseModel, Field
 app = FastAPI(title="Typeform Builder")
 root = Path(__file__).resolve().parent
 database = os.getenv("DATABASE_PATH", str(root / "forms.db"))
+
+
+password_file = root.parent / ".env.creator"
+creator_password = os.getenv("CREATOR_PASSWORD") or (
+    password_file.read_text().strip() if password_file.exists() else "")
+sessions = {}
+attempts = deque()
+ttl = 12 * 3600
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=512)
+
+
+@app.middleware("http")
+async def private_api(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.post("/api/login")
+async def login(data: Login, request: Request, response: Response):
+    now = time.monotonic()
+    if len(creator_password) < 12:
+        raise HTTPException(503, "Set CREATOR_PASSWORD to at least 12 characters on the server.")
+    while attempts and attempts[0] < now - 60:
+        attempts.popleft()
+    if len(attempts) >= 15:
+        raise HTTPException(429, "Too many attempts. Try again in a minute.")
+    if not secrets.compare_digest(data.password.encode(), creator_password.encode()):
+        attempts.append(now)
+        raise HTTPException(401, "Incorrect password")
+    for key, expiry in list(sessions.items()):
+        if expiry <= now:
+            sessions.pop(key, None)
+    token = secrets.token_urlsafe(32)
+    sessions[token] = now + ttl
+    response.set_cookie("creator", token, httponly=True, samesite="strict",
+                        secure=bool(os.getenv("RENDER")) or request.url.scheme == "https",
+                        max_age=ttl, path="/api")
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+async def logout(request: Request, response: Response):
+    sessions.pop(request.cookies.get("creator"), None)
+    response.delete_cookie("creator", path="/api")
+    return {"ok": True}
+
+
+async def require_creator(request: Request):
+    if sessions.get(request.cookies.get("creator"), 0) <= time.monotonic():
+        raise HTTPException(401, "Sign in to your workspace")
+
+
+creator = APIRouter(dependencies=[Depends(require_creator)])
+
+
+def email_enabled():
+    return all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "NOTIFY_EMAIL"))
+
+
+def send_alert(title):
+    try:
+        message = EmailMessage()
+        message["From"] = os.getenv("SMTP_FROM") or os.environ["SMTP_USER"]
+        message["To"] = os.environ["NOTIFY_EMAIL"]
+        message["Subject"] = "New form response"
+        message.set_content(f"You received a submission for {title}. Sign in to your workspace to view Results.")
+        port = int(os.getenv("SMTP_PORT", "465"))
+        context = ssl.create_default_context()
+        host = os.environ["SMTP_HOST"]
+        client = (smtplib.SMTP_SSL(host, port, timeout=10, context=context)
+                  if port == 465 else smtplib.SMTP(host, port, timeout=10))
+        with client:
+            if port != 465:
+                client.starttls(context=context)
+            client.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+            client.send_message(message)
+    except Exception:
+        logging.exception("Could not deliver creator notification")
 
 
 class Question(BaseModel):
@@ -37,6 +134,7 @@ class Form(BaseModel):
     background: str = Field(default="#ffffff", pattern="^#[0-9a-fA-F]{6}$")
     font: Literal["Inter", "Georgia", "Monospace"] = "Inter"
     thanks: str = Field(default="Thanks for your time!", max_length=300)
+    collect: bool = False
     published: bool = False
     version: int = 0
     cover: int = Field(default=0, ge=0, le=5)
@@ -44,6 +142,8 @@ class Form(BaseModel):
 
 class Submission(BaseModel):
     version: int
+    name: str = Field(default="", max_length=120)
+    email: str = Field(default="", max_length=254)
     answers: dict[str, str]
     session: str | None = Field(default=None, pattern="^[a-f0-9-]{36}$")
     files: dict[str, str] = Field(default_factory=dict)
@@ -102,7 +202,7 @@ def read(db, fid):
     return Form.model_validate_json(row[0])
 
 
-@app.get("/api/forms")
+@creator.get("/api/forms")
 def forms():
     with closing(connect()) as db:
         return [{"id": r["id"], "count": r["n"], "updated": r["updated"],
@@ -112,31 +212,50 @@ def forms():
             ORDER BY revisions.rowid DESC""")]
 
 
-@app.post("/api/forms")
+@creator.post("/api/forms")
 def create(form: Form):
     with closing(connect()) as db, db:
         return save(db, form)
 
 
-@app.put("/api/forms/{fid}")
+@creator.put("/api/forms/{fid}")
 def update(fid: str, form: Form):
     with closing(connect()) as db, db:
         return save(db, form, fid)
 
 
-@app.delete("/api/forms/{fid}")
+@creator.delete("/api/forms/{fid}")
 def delete(fid: str):
     with closing(connect()) as db, db:
         db.execute("DELETE FROM forms WHERE id=?", (fid,))
 
 
-@app.get("/api/forms/{fid}/responses")
+@creator.get("/api/forms/{fid}/responses")
 def results(fid: str):
     with closing(connect()) as db:
-        return [{"id": r["id"], "date": r["created"], "answers": json.loads(r["answers"]),
+        return [{"id": r["id"], "date": r["created"], "name": r["name"],
+                 "email": r["email"], "unread": bool(r["unread"]), "answers": json.loads(r["answers"]),
                  "questions": json.loads(r["body"])["questions"]}
                 for r in db.execute("""SELECT * FROM responses JOIN revisions USING(form,version)
+                                       LEFT JOIN inbox ON inbox.response=responses.id
                                        WHERE form=? ORDER BY id DESC""", (fid,))]
+
+
+@creator.get("/api/inbox")
+def inbox():
+    with closing(connect()) as db:
+        rows = db.execute("""SELECT form, count(*) AS total, sum(coalesce(unread,0)) AS unread
+                             FROM responses LEFT JOIN inbox ON response=id GROUP BY form""")
+        return {"email": email_enabled(), "counts": {r["form"]: dict(r) for r in rows}}
+
+
+@creator.post("/api/forms/{fid}/read/{rid}")
+def mark_read(fid: str, rid: int):
+    with closing(connect()) as db, db:
+        db.execute("""UPDATE inbox SET unread=0 WHERE response IN
+                      (SELECT id FROM responses WHERE form=? AND (id=? OR ?=0))""",
+                   (fid, rid, rid))
+        return {"ok": True}
 
 
 @app.get("/api/public/{fid}")
@@ -176,7 +295,7 @@ def route(form, answers):
             index += 1
 
 
-@app.get("/api/forms/{fid}/partials")
+@creator.get("/api/forms/{fid}/partials")
 def partials(fid: str):
     with closing(connect()) as db:
         return [{"id": r["rowid"], "date": r["updated"], "answers": json.loads(r["answers"]),
@@ -186,7 +305,7 @@ def partials(fid: str):
                     WHERE form=? AND NOT completed ORDER BY p.updated DESC""", (fid,))]
 
 
-@app.get("/api/forms/{fid}/files/{rid}/{qid}")
+@creator.get("/api/forms/{fid}/files/{rid}/{qid}")
 def download(fid: str, rid: int, qid: str):
     with closing(connect()) as db:
         row = db.execute("""SELECT content FROM uploads JOIN responses ON response=id
@@ -232,12 +351,17 @@ def progress(fid: str, data: Submission):
 
 
 @app.post("/api/public/{fid}")
-def submit(fid: str, data: Submission):
+def submit(fid: str, data: Submission, tasks: BackgroundTasks):
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         form = read(db, fid)
         if not form.published or data.version != form.version:
             raise HTTPException(409, "Form changed or closed. Please reload.")
+        name, email = data.name.strip(), data.email.strip()
+        if form.collect and (not name or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)):
+            raise HTTPException(422, "Please provide your name and a valid email")
+        if not form.collect:
+            name, email = "", ""
         path = list(route(form, data.answers))
         if data.answers.keys() - {q.id for _, q in path}:
             raise HTTPException(422, "Unknown or skipped question")
@@ -259,6 +383,9 @@ def submit(fid: str, data: Submission):
                 return {"ok": True}
         rid = db.execute("INSERT INTO responses(form,version,answers) VALUES (?,?,?)",
                          (fid, form.version, json.dumps(data.answers))).lastrowid
+        db.execute("INSERT INTO inbox(response,name,email) VALUES (?,?,?)", (rid, name, email))
+        if email_enabled():
+            tasks.add_task(send_alert, form.title)
         db.executemany("INSERT INTO uploads VALUES (?,?,?)",
                        [(rid, key, raw) for key, raw in uploads.items()])
         return {"ok": True}
@@ -314,6 +441,9 @@ def initialize():
     seed()
     with closing(connect()) as db:
         db.executescript("""
+    CREATE TABLE IF NOT EXISTS inbox(
+      response INTEGER PRIMARY KEY REFERENCES responses ON DELETE CASCADE,
+      name TEXT, email TEXT, unread INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE IF NOT EXISTS progress(
       form TEXT, version INTEGER, session TEXT, answers TEXT NOT NULL,
       updated TEXT DEFAULT CURRENT_TIMESTAMP, completed INTEGER DEFAULT 0,
@@ -325,6 +455,7 @@ def initialize():
     """)
 
 initialize()
+app.include_router(creator)
 dist = root.parent / "frontend" / "out"
 if dist.exists():
     app.mount("/", StaticFiles(directory=dist, html=True))

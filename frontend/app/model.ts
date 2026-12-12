@@ -35,6 +35,7 @@ export type FormDataSet = {
   id: string;
   title: string;
   questions: Question[];
+  collect?: boolean;
   published: boolean;
   version: number;
   color: string;
@@ -49,6 +50,9 @@ export type Answers = Record<string, string>;
 export type Entry = {
   id: number;
   date: string;
+  name?: string;
+  email?: string;
+  unread?: boolean;
   questions: Question[];
   answers: Answers;
 };
@@ -71,6 +75,8 @@ export async function api(path: string, method = "GET", body?: unknown) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (r.status === 401 && path !== "login")
+    window.dispatchEvent(new Event("signed-out"));
   const result = await r.json();
   if (!r.ok)
     throw Error(
