@@ -1,0 +1,117 @@
+import { useEffect, useState } from "react";
+import { api, date, Entry, Question } from "./model";
+import { X } from "lucide-react";
+
+export function Results({ id }: { id: string }) {
+  const [data, set] = useState<Entry[]>([]),
+    [message, error] = useState("Loading…"),
+    [entry, open] = useState<Entry>(),
+    [summary, toggle] = useState(false);
+  useEffect(() => {
+    api("forms/" + id + "/responses")
+      .then((rows) => {
+        set(rows);
+        error("No submissions yet");
+      })
+      .catch((e) => error(e.message));
+  }, [id]);
+  const key = (q: Question) => JSON.stringify([q.id, q.title, q.kind]);
+  const questions = Array.from(
+    new Map(
+      data.flatMap((r) => r.questions.map((q) => [key(q), q] as const)),
+    ).values(),
+  );
+  function answer(r: Entry, q: Question) {
+    return r.questions.some((item) => key(item) === key(q))
+      ? r.answers[q.id] || ""
+      : "";
+  }
+  return (
+    <main className="results">
+      <div className="row">
+        <h1>Results</h1>
+        <button
+          className={!summary ? "active" : ""}
+          onClick={() => toggle(false)}
+        >
+          Responses ({data.length})
+        </button>
+        <button
+          className={summary ? "active" : ""}
+          onClick={() => toggle(true)}
+        >
+          Summary
+        </button>
+      </div>
+      {!data.length ? (
+        <p>{message}</p>
+      ) : summary ? (
+        questions.map((q) => {
+          const values = data.map((r) => answer(r, q)).filter((v) => v.trim());
+          return (
+            <article key={key(q)}>
+              <h3>{q.title}</h3>
+              <p>{values.length} answered</p>
+              {["Multiple choice", "Dropdown", "Yes/No", "Rating"].includes(
+                q.kind,
+              ) &&
+                Array.from(new Set(values)).map((v) => {
+                  const count = values.filter((s) => s === v).length;
+                  return (
+                    <div className="row" key={v}>
+                      {v}
+                      <progress max={values.length} value={count} />
+                      {count}
+                    </div>
+                  );
+                })}
+            </article>
+          );
+        })
+      ) : (
+        <div className="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Submitted</th>
+                {questions.map((q) => (
+                  <th key={key(q)}>{q.title}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((r) => (
+                <tr key={r.id} onClick={() => open(r)}>
+                  <td>
+                    <button>{date(r.date)}</button>
+                  </td>
+                  {questions.map((q) => (
+                    <td key={key(q)}>{answer(r, q) || "—"}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {entry && (
+        <div className="shade">
+          <div className="dialog">
+            <div className="row">
+              <h3>{date(entry.date)}</h3>
+              <button onClick={() => open(undefined)}>
+                <X />
+              </button>
+            </div>
+            {entry.questions.map((q) => (
+              <div key={q.id}>
+                <b>{q.title}</b>
+                <p>{entry.answers[q.id] || "—"}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

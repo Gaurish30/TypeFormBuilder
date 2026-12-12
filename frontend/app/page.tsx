@@ -1,0 +1,351 @@
+"use client";
+import { useState, useEffect } from "react";
+import {
+  Plus,
+  Search,
+  LayoutGrid,
+  List,
+  Ellipsis,
+  Copy,
+  Trash2,
+  Pencil,
+  Link2,
+  ChartColumn,
+  Folder,
+  ChevronDown,
+  X,
+  ArrowDownWideNarrow,
+  Globe,
+  FileText,
+} from "lucide-react";
+import { api, FormDataSet as Form, link, question } from "./model";
+import { Cover } from "./Cover";
+import { Editor } from "./Editor";
+import { Flow } from "./Flow";
+
+export default function Page() {
+  const [forms, list] = useState<Form[]>([]),
+    [loaded, ready] = useState(false),
+    [publicId, pub] = useState(""),
+    [editing, edit] = useState<Form>(),
+    [results, tab] = useState(false);
+  const [search, find] = useState(""),
+    [rows, toggle] = useState(false),
+    [filter, select] = useState("All forms"),
+    [sort, order] = useState("Last edited");
+  const [modal, show] = useState(""),
+    [target, pick] = useState<Form>(),
+    [name, type] = useState(""),
+    [message, notify] = useState(""),
+    [busy, wait] = useState(false);
+  async function refresh() {
+    list(await api("forms"));
+  }
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("form");
+    pub(id || "");
+    (id
+      ? api("public/" + encodeURIComponent(id)).then((f) => edit({ ...f, id }))
+      : refresh()
+    )
+      .catch((e) => notify(e.message))
+      .finally(() => ready(true));
+  }, []);
+  useEffect(() => {
+    if (message && !publicId) {
+      const t = setTimeout(() => notify(""), 3500);
+      return () => clearTimeout(t);
+    }
+  }, [message, publicId]);
+  function dialog(action: string, f?: Form) {
+    show(action);
+    pick(f);
+    type(f?.title || "");
+  }
+  function open(f: Form, r = false) {
+    edit(f);
+    tab(r);
+  }
+  async function action() {
+    if (busy) return;
+    wait(true);
+    try {
+      if (modal === "Create form") {
+        const f = await api("forms", "POST", {
+          title: name.trim(),
+          cover: forms.length % 6,
+          questions: [question("Short text")],
+        });
+        open(f);
+      } else if (target) {
+        const path = "forms/" + target.id;
+        if (modal === "Delete form") await api(path, "DELETE");
+        else if (modal === "Duplicate")
+          await api("forms", "POST", {
+            ...target,
+            published: false,
+            title: target.title.slice(0, 143) + " (copy)",
+          });
+        else if (modal === "Rename")
+          await api(path, "PUT", { ...target, title: name.trim() });
+        else
+          await api(path, "PUT", { ...target, published: !target.published });
+        await refresh();
+      }
+      show("");
+      notify("Changes saved");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  if (!loaded) return <main className="center">Loading…</main>;
+  if (publicId)
+    return editing ? (
+      <Flow form={editing} />
+    ) : (
+      <main className="center">{message || "Form unavailable"}</main>
+    );
+  const visible = forms
+    .filter(
+      (f) =>
+        (filter === "All forms" || (filter === "Published") === f.published) &&
+        f.title.toLowerCase().includes(search.toLowerCase()),
+    )
+    .sort((a, b) =>
+      sort === "Name"
+        ? a.title.localeCompare(b.title)
+        : sort === "Responses"
+          ? b.count - a.count
+          : 0,
+    );
+  const naming = modal === "Rename" || modal === "Create form";
+  return (
+    <>
+      {editing ? (
+        <Editor
+          initial={editing}
+          results={results}
+          notify={notify}
+          exit={async () => {
+            await refresh();
+            edit(undefined);
+          }}
+        />
+      ) : (
+        <div
+          className="workspace"
+          onClick={(e) => {
+            document.querySelectorAll("details[open]").forEach((d) => {
+              if (!d.contains(e.target as Node)) d.removeAttribute("open");
+            });
+          }}
+        >
+          <header>
+            <strong className="brand">
+              <i />
+              Typeform
+            </strong>
+            <span className="spacer" />
+            <span>My organization</span>
+            <b className="avatar">G</b>
+          </header>
+          <aside>
+            <div className="row sideTitle">Workspaces</div>
+            <div className="row active">
+              <Folder /> My workspace <small>{forms.length}</small>
+            </div>
+            <hr />
+            {["All forms", "Published", "Drafts"].map((s, i) => (
+              <button
+                key={s}
+                className={filter === s ? "current" : ""}
+                onClick={() => select(s)}
+              >
+                {
+                  [
+                    <LayoutGrid key="a" />,
+                    <Globe key="b" />,
+                    <FileText key="c" />,
+                  ][i]
+                }
+                {s}
+              </button>
+            ))}
+          </aside>
+          <main>
+            <div className="row">
+              <h1>My workspace</h1>
+              <button className="black" onClick={() => dialog("Create form")}>
+                <Plus />
+                Create form
+              </button>
+            </div>
+            <div className="row tools">
+              <label className="row">
+                <Search />
+                <input
+                  placeholder="Search forms"
+                  value={search}
+                  onChange={(e) => find(e.target.value)}
+                />
+              </label>
+              <span className="spacer" />
+              <label className="row sort">
+                <ArrowDownWideNarrow />
+                {sort}
+                <ChevronDown />
+                <select
+                  aria-label="Sort forms"
+                  onChange={(e) => order(e.target.value)}
+                >
+                  <option>Last edited</option>
+                  <option>Name</option>
+                  <option>Responses</option>
+                </select>
+              </label>
+              <div className="row switch">
+                <button
+                  aria-label="Grid"
+                  className={!rows ? "active" : ""}
+                  onClick={() => toggle(false)}
+                >
+                  <LayoutGrid />
+                </button>
+                <button
+                  aria-label="List"
+                  className={rows ? "active" : ""}
+                  onClick={() => toggle(true)}
+                >
+                  <List />
+                </button>
+              </div>
+            </div>
+            <div className={rows ? "rows" : "grid"}>
+              {visible.map((f) => (
+                <article key={f.id}>
+                  <button className="card" onClick={() => open(f)}>
+                    <Cover n={f.cover} />
+                    <strong>{f.title}</strong>
+                  </button>
+                  <div className="row meta">
+                    <span className={f.published ? "published" : ""}>
+                      {f.published ? "Published" : "Draft"}
+                    </span>
+                    <button onClick={() => open(f, true)}>
+                      {f.count} response{f.count === 1 ? "" : "s"}
+                    </button>
+                    <details>
+                      <summary aria-label={"Manage " + f.title}>
+                        <Ellipsis />
+                      </summary>
+                      <div
+                        className="menu"
+                        onClick={(e) =>
+                          e.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open")
+                        }
+                      >
+                        <button onClick={() => open(f, true)}>
+                          <ChartColumn />
+                          Results
+                        </button>
+                        <button onClick={() => dialog("Rename", f)}>
+                          <Pencil />
+                          Rename
+                        </button>
+                        <button onClick={() => dialog("Duplicate", f)}>
+                          <Copy />
+                          Duplicate
+                        </button>
+                        {f.published && (
+                          <button
+                            onClick={() =>
+                              navigator.clipboard
+                                .writeText(link(f.id))
+                                .then(() => notify("Link copied"))
+                                .catch(() => notify(link(f.id)))
+                            }
+                          >
+                            <Link2 />
+                            Copy link
+                          </button>
+                        )}
+                        <button
+                          onClick={() =>
+                            dialog(f.published ? "Unpublish" : "Publish", f)
+                          }
+                        >
+                          <Globe />
+                          {f.published ? "Unpublish" : "Publish"}
+                        </button>
+                        <button
+                          className="danger"
+                          onClick={() => dialog("Delete form", f)}
+                        >
+                          <Trash2 />
+                          Delete
+                        </button>
+                      </div>
+                    </details>
+                  </div>
+                </article>
+              ))}
+            </div>
+            {!visible.length && <p>No forms found.</p>}
+          </main>
+        </div>
+      )}
+      {modal && (
+        <div className="shade">
+          <form
+            className="dialog"
+            onSubmit={(e) => {
+              e.preventDefault();
+              action();
+            }}
+          >
+            <div className="row">
+              <h2>{modal}</h2>
+              <button type="button" onClick={() => show("")}>
+                <X />
+              </button>
+            </div>
+            {naming ? (
+              <label>
+                Form name
+                <input
+                  required
+                  autoFocus
+                  maxLength={150}
+                  value={name}
+                  onChange={(e) => type(e.target.value)}
+                  placeholder="Untitled form"
+                />
+              </label>
+            ) : (
+              <p>
+                {modal} “{target?.title}”?{" "}
+                {modal === "Delete form" &&
+                  "All responses will also be permanently deleted."}
+              </p>
+            )}
+            <button
+              disabled={busy || (naming && !name.trim())}
+              className="black"
+            >
+              {modal}
+            </button>
+          </form>
+        </div>
+      )}
+      {message && (
+        <div className="toast" role="status">
+          {message}
+        </div>
+      )}
+    </>
+  );
+}

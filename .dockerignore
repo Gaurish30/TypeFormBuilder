@@ -1,0 +1,10 @@
+**
+!backend/
+!backend/main.py
+!backend/requirements.txt
+!frontend/
+!frontend/app/
+!frontend/app/**
+!frontend/package*.json
+!frontend/next.config.mjs
+!frontend/tsconfig.json

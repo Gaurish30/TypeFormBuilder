@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: conversational-form-builder
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/forms
+    envVars:
+      - key: DATABASE_PATH
+        value: /tmp/forms.db
+
